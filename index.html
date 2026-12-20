@@ -422,7 +422,7 @@ function langName(code, locale) {
 const IDIOM_LIST = [
   "break a leg","call it a day","under the weather","piece of cake","hit the sack","hit the hay",
   "spill the beans","once in a blue moon","bite the bullet","cost an arm and a leg","costs an arm and a leg",
-  "let the cat out of the bag","on the fence","sit on the fence","pull someone's leg","pull somebody's leg",
+       "let the cat out of the bag","on the fence","sit on the fence","pull someone's leg","pull somebody's leg",
   "ring a bell","cut corners","the ball is in your court","beat around the bush","a blessing in disguise",
   "burn the midnight oil","kill two birds with one stone","speak of the devil","the last straw","out of the blue",
   "in hot water","get the hang of","no pain no gain","actions speak louder than words","better late than never",
@@ -881,8 +881,7 @@ $("mic").onclick = () => {
   try { r.start(); } catch (e) { r.onend(); }
 };
 
-// ===== الترجمة بالكاميرا ===
-     ==
+// ===== الترجمة بالكاميرا =====
 let busy = false;              // فيه عملية شغالة دلوقتي
 let cam = null;                // آخر صورة اشتغلنا عليها {img, blocks, from, src}
 let camRun = 0;                // رقم العملية الحالية (بيتغيّر مع كل إلغاء)
@@ -957,8 +956,8 @@ function inTargetScript(text, to) {
   const letters = text.match(/\p{L}/gu) || [];
   if (!letters.length) return true;
   return letters.filter(ch => re.test(ch)).length / letters.length >= 0.7;
-}
-// أرقام وتواريخ وموبايلات: مش بنترجمها عشان جوجل مابوّظهاش
+     }
+     // أرقام وتواريخ وموبايلات: مش بنترجمها عشان جوجل مابوّظهاش
 function justNumbers(text) { return /\d/.test(text) && /^[\d\s\p{P}\p{S}]+$/u.test(text); }
 
 function turn(img, degrees) {
@@ -1476,7 +1475,7 @@ async function gemRead(img, from, to, token) {
     if (Date.now() > deadline) return null;
     try {
       const obj = await gemCall(model, [{inline_data: {mime_type: "image/jpeg", data}}, {text: prompt}]);
-      if (token !== camRun) return null;
+               if (token !== camRun) return null;
       let rows = gemRows(obj, src, to);
       if (!rows.length) continue;
       try {                                        // مراجعة قبل ما نعرض
