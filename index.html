@@ -441,7 +441,7 @@ const IDIOM_LIST = [
   "back to the drawing board","hit the books","in the nick of time","keep an eye on","learn by heart",
   "look on the bright side","make ends meet","no big deal","off the top of my head","on thin ice",
   "out of the question","play it by ear","put your foot down","rain cats and dogs","see eye to eye",
-       "sit tight","take it easy","the best of both worlds","under the table","up in the air","when pigs fly",
+  "sit tight","take it easy","the best of both worlds","under the table","up in the air","when pigs fly",
   "you can say that again","against the clock","in the dark","over the moon","a slap on the wrist",
   "pass the buck","rock the boat","the tip of the iceberg","turn a blind eye","walk on eggshells",
   "white lie","at the end of my rope","beat a dead horse","draw the line","get your act together",
@@ -509,7 +509,7 @@ function stem(w) {
     s = s.slice(0, -2);
     if (/([b-df-hj-np-tv-z])\1$/.test(s)) s = s.slice(0, -1);
   }
-  else if (s.length > 4 && /es$/.test(s)) s = s.slice(0, -2);
+       else if (s.length > 4 && /es$/.test(s)) s = s.slice(0, -2);
   else if (s.length > 3 && /s$/.test(s) && !/ss$/.test(s)) s = s.slice(0, -1);
   return IRREG[s] || s;
 }
@@ -945,8 +945,19 @@ function lines(blocks, from) {
   for (const o of out) {
     o.parts.sort((a, b) => rtl ? b.x0 - a.x0 : a.x0 - b.x0);
     o.text = o.parts.map(x => x.text).join(" ");
+    const trs = o.parts.map(x => (x && x.tr) || "").filter(Boolean);
+    if (trs.length) o.tr = trs.join(" ");
   }
   return out.sort((a, b) => a.y0 - b.y0 || (rtl ? b.x0 - a.x0 : a.x0 - b.x0));
+}
+
+
+// شريط الموبايل (الساعة/الشبكة/البطارية) مش جزء من الورقة: مش بنترجمه ومش بنمسحه
+function isStatusBar(r, src) {
+  const H = (src && src.height) || 0;
+  if (!H || r.y1 > H * 0.06) return false;
+  const t = String(r.text || "");
+  return /[٠-٩\d]\s*[:：]/.test(t) || /%/.test(t) || /(KB|MB)\/s/i.test(t);
 }
 
 // النص ده أصلاً بلغة الترجمة؟ (عشان مانترجمهوش ونبوّظ الصورة)
@@ -1009,7 +1020,7 @@ function blocksFromCloud(lines, rtl) {
     const ws = (line.Words || []).filter(w => (w.WordText || "").trim());   // كل الكلمات بما فيها الشرطة والنقطتين
     if (!ws.length) continue;
     const h = Math.max(...ws.map(w => w.Height)) || line.MaxHeight || 10;
-    const y0 = Math.min(...ws.map(w => w.Top));
+           const y0 = Math.min(...ws.map(w => w.Top));
     const y1 = Math.max(...ws.map(w => w.Top + w.Height));
     const ordered = ws.slice().sort((a, b) => rtl ? b.Left - a.Left : a.Left - b.Left);
     let cur = null;
@@ -1021,7 +1032,7 @@ function blocksFromCloud(lines, rtl) {
         cur.x0 = Math.min(cur.x0, x0); cur.x1 = Math.max(cur.x1, x1);
         cur.y0 = Math.min(cur.y0, w.Top); cur.y1 = Math.max(cur.y1, w.Top + w.Height);
       } else {
-                   cur = {text: w.WordText, top: w.Top, x0, y0: w.Top, x1, y1: w.Top + w.Height};
+        cur = {text: w.WordText, top: w.Top, x0, y0: w.Top, x1, y1: w.Top + w.Height};
         out.push(cur);
       }
     }
@@ -1132,6 +1143,11 @@ async function translateAll(rows, from, to, token) {
   const out = new Array(rows.length), signal = camCtrl && camCtrl.signal, cache = new Map();
   let done = 0, ok = 0;
   for (let i = 0; i < rows.length; i++) {
+    if (rows[i].tr && String(rows[i].tr).trim()) {   // Gemini فهم الصفحة وترجمها في سياقها
+      out[i] = String(rows[i].tr).trim(); ok++; done++;
+      setSt(`${T.work} ${done}/${rows.length}`);
+      continue;
+    }
     const key = rows[i].text;
     if (!cache.has(key)) cache.set(key, lineOnce(key, from, to, signal));
     const r = await cache.get(key);
@@ -1289,6 +1305,50 @@ function shrinkToFree(p, placed) {
   return Object.assign({}, p, {x0: x0, x1: x1, y0: y0, y1: y1});
 }
 
+
+// لون الورق حوالين السطر: بناخده من شرايط فوق وتحت ويمين وشمال المربع،
+// عشان البقعة تبقى بنفس لون الورق حتى لو الخلفية ملونة أو متدرجة
+function bgAround(ctx, b) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const h = Math.max(6, b.y1 - b.y0), w = Math.max(6, b.x1 - b.x0);
+  const bandH = Math.max(3, Math.round(h * 0.35)), bandW = Math.max(3, Math.round(w * 0.04));
+  const strips = [
+    [b.x0, b.y0 - bandH - 1, b.x1, b.y0 - 1],          // فوق
+    [b.x0, b.y1 + 1, b.x1, b.y1 + bandH + 1],          // تحت
+    [b.x0 - bandW - 1, b.y0, b.x0 - 1, b.y1],          // شمال
+    [b.x1 + 1, b.y0, b.x1 + bandW + 1, b.y1]           // يمين
+  ];
+  const px = [];
+  for (const st of strips) {
+    const x0 = Math.max(0, Math.round(st[0])), y0 = Math.max(0, Math.round(st[1]));
+    const x1 = Math.min(W, Math.round(st[2])), y1 = Math.min(H, Math.round(st[3]));
+    const ww = x1 - x0, hh = y1 - y0;
+    if (ww < 2 || hh < 1) continue;
+    let d;
+    try { d = ctx.getImageData(x0, y0, ww, hh).data; } catch (e) { continue; }
+    const step = Math.max(1, Math.floor((ww * hh) / 1500));
+    for (let i = 0; i < ww * hh; i += step) {
+      const k = i * 4;
+      px.push([d[k], d[k + 1], d[k + 2]]);
+    }
+  }
+  if (!px.length) return null;
+  // اللون الأكثر انتشارًا (بنتجاهل الحبر الغامق لو فيه)
+  const lum = c => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+  const light = px.filter(c => lum(c) > 90);
+  const use = light.length > px.length * 0.4 ? light : px;
+  const buckets = new Map();
+  for (const c of use) {
+    const key = (c[0] >> 4) + "," + (c[1] >> 4) + "," + (c[2] >> 4);
+    const e = buckets.get(key) || {n: 0, r: 0, g: 0, b: 0};
+    e.n++; e.r += c[0]; e.g += c[1]; e.b += c[2];
+    buckets.set(key, e);
+  }
+  let top = null;
+  buckets.forEach(e => { if (!top || e.n > top.n) top = e; });
+  return top ? [Math.round(top.r / top.n), Math.round(top.g / top.n), Math.round(top.b / top.n)] : null;
+}
+
 // تخطيط السطر: المقاس والمكان واللون — من غير رسم
 // السطور اللي تحت بعض في نفس العمود = فقرة واحدة (نفس المقاس ونفس لون الخلفية)
 function groupRows(rows) {
@@ -1319,6 +1379,8 @@ function layoutPara(ctx, p, text, dir, all, opt) {
   opt = opt || {};
   const h0 = Math.max(8, p.y1 - p.y0), width0 = Math.max(20, p.x1 - p.x0);
   const info = measure(ctx, p);
+  const around = bgAround(ctx, p);
+  if (around) info.color = around;   // لون الورق الحقيقي حوالين السطر
   const fl = (p.lines && p.lines[0]) || p;
   const fm = measure(ctx, fl);
   // عدد السطور من ارتفاع الحبر الحقيقي، مش من رقم النموذج (النموذج بيبالغ فيبقى الخط صغير)
@@ -1395,9 +1457,14 @@ function inkFor(L) {
   const bgL = lum(L.bg);
   const ink = L.ink && L.ink.length === 3 ? L.ink : (bgL > 0.55 ? [0, 0, 0] : [255, 255, 255]);
   if (Math.abs(bgL - lum(ink)) < 0.45) return bgL > 0.55 ? [0, 0, 0] : [255, 255, 255];   // تباين ضعيف؟ أسود أو أبيض
-  // أسود/أبيض صريح: مفيش رمادي ولا شفافية
+  // الحبر: لو لونه فيه تشبّع (أزرق/أحمر...) نحافظ عليه، ولو رمادي باهت نغمّقه لأسود صريح
+  const mx = Math.max(ink[0], ink[1], ink[2]), mn = Math.min(ink[0], ink[1], ink[2]);
+  const sat = mx ? (mx - mn) / mx : 0;
+  if (sat > 0.28 && mx > 60) {                                        // حبر ملوّن: نغمّقه شوية ونسيبه بلونه
+    const k = Math.min(1, 150 / Math.max(1, mx));
+    return [Math.round(ink[0] * k), Math.round(ink[1] * k), Math.round(ink[2] * k)];
+  }
   return bgL > 0.55 ? [0, 0, 0] : [255, 255, 255];
-  return ink;
 }
 
 
@@ -1452,13 +1519,76 @@ function mergeRects(list) {
   return out;
 }
 
-// مسح مستطيل بلون الورق نفسه (معتم ١٠٠٪) — زي الكوريكتور
+// لون شريط رفيع (متوسط) — بنستخدمه نعرف لون الورق فوق وتحت البقعة
+function stripColor(ctx, x0, y0, x1, y1) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const a = Math.max(0, Math.round(x0)), b = Math.max(0, Math.round(y0));
+  const c = Math.min(W, Math.round(x1)), d = Math.min(H, Math.round(y1));
+  if (c - a < 2 || d - b < 1) return null;
+  let px;
+  try { px = ctx.getImageData(a, b, c - a, d - b).data; } catch (e) { return null; }
+  let r = 0, g = 0, bl = 0, n = 0;
+  const step = Math.max(4, Math.floor((c - a) * (d - b) / 800) * 4);
+  for (let i = 0; i < px.length; i += step) { r += px[i]; g += px[i + 1]; bl += px[i + 2]; n++; }
+  return n ? [Math.round(r / n), Math.round(g / n), Math.round(bl / n)] : null;
+}
+     
+// إحصائيات شريط: متوسط اللون ومدى السطوع (عشان نعرف فيه حبر ولا لأ)
+function stripStats(ctx, x0, y0, x1, y1) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const a = Math.max(0, Math.round(x0)), b = Math.max(0, Math.round(y0));
+  const c = Math.min(W, Math.round(x1)), d = Math.min(H, Math.round(y1));
+  if (c - a < 2 || d - b < 1) return null;
+  let px;
+  try { px = ctx.getImageData(a, b, c - a, d - b).data; } catch (e) { return null; }
+  let mn = 255, mx = 0, n = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const l = px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11;
+    if (l < mn) mn = l; if (l > mx) mx = l; n++;
+  }
+  return n ? {range: mx - mn, min: mn, max: mx} : null;
+}
+
+// مسح مستطيل بلون الورق نفسه (معتم ١٠٠٪) — زي الكوريكتور،
+// ولو الورق متدرّج بنعمل تدرّج من لون فوق للون تحت عشان البقعة ما تبانش
 function eraseRect(ctx, r) {
   const x = Math.max(0, Math.round(r.x0)), y = Math.max(0, Math.round(r.y0));
   const w = Math.max(1, Math.round(r.x1 - r.x0)), h = Math.max(1, Math.round(r.y1 - r.y0));
+  const top = stripColor(ctx, x + 2, y - 5, x + w - 2, y - 2);
+  const bot = stripColor(ctx, x + 2, y + h + 2, x + w - 2, y + h + 5);
+  const gradDiff = (top && bot) ? Math.abs(top[0] - bot[0]) + Math.abs(top[1] - bot[1]) + Math.abs(top[2] - bot[2]) : 0;
+  // لو الورق متدرّج: تدرّج من لون فوق للون تحت. لو مستوي: ننسخ شريط من فوق (ملمس الورق نفسه)
+  if (gradDiff <= 3) {
+    const sy = y - 8, sh = 5;
+    if (sy >= 0 && h > 2 && w > 4) {
+      const st = stripStats(ctx, x + 2, sy, x + w - 2, sy + sh);
+      if (st && st.range < 42) {
+        try {
+          ctx.save();
+          ctx.globalAlpha = 1;
+          ctx.drawImage(ctx.canvas, x, sy, w, sh, x, y, w, h);
+          ctx.restore();
+          return;
+        } catch (e) { /* لو فشل: نكمل باللون */ }
+      }
+    }
+  }
   ctx.save();
   ctx.globalAlpha = 1;
-  ctx.fillStyle = `rgb(${r.bg[0]},${r.bg[1]},${r.bg[2]})`;
+  const flat = r.bg || [255, 255, 255];
+  if (top && bot) {
+    const diff = Math.abs(top[0] - bot[0]) + Math.abs(top[1] - bot[1]) + Math.abs(top[2] - bot[2]);
+    if (diff > 6) {
+      const gr = ctx.createLinearGradient(0, y, 0, y + h);
+      gr.addColorStop(0, `rgb(${top[0]},${top[1]},${top[2]})`);
+      gr.addColorStop(1, `rgb(${bot[0]},${bot[1]},${bot[2]})`);
+      ctx.fillStyle = gr;
+    } else {
+      ctx.fillStyle = `rgb(${top[0]},${top[1]},${top[2]})`;
+    }
+  } else {
+    ctx.fillStyle = `rgb(${flat[0]},${flat[1]},${flat[2]})`;
+  }
   ctx.fillRect(x, y, w, h);
   ctx.restore();
 }
@@ -1558,7 +1688,7 @@ function renderCam() {
     return {x0: Math.min(ink.x0, drawn.x0), y0: Math.min(ink.y0, drawn.y0),
             x1: Math.max(ink.x1, drawn.x1), y1: Math.max(ink.y1, drawn.y1), bg: L.bg};
   });
-  mergeRects(rects).forEach(r => eraseRect(ctx, r));
+  rects.forEach(r => eraseRect(ctx, r));   // كل سطر بياخد بقعته لوحده عشان لون الورق يطابق مكانه
   items.forEach(it => { if (it.hint) { drawHintMark(ctx, it.hint); camHinted = true; } else drawTextPara(ctx, it.L); });
 }
 
@@ -1586,6 +1716,7 @@ function gemPrompt(from, to) {
     "Source language: " + f + " (" + from + "). Target language: " + t + " (" + to + ").",
     "",
     "STEP 1 - Understand the page first. Look at the whole image before writing anything: what is it (a grammar table, a poster, a menu, a sign, an article, an app screen), what is its subject, and how do the lines relate to each other. A table has columns that each keep one role; a sentence may continue on the next line.",
+    "Ignore anything that is not part of the document itself: a phone status bar at the very top (clock, battery, signal, network speed), buttons, browser bars, watermarks and page furniture. Never transcribe or translate them, and never give a box for them.",
     "STEP 2 - Transcribe every text line exactly as written, in reading order (top to bottom, and inside a line " + (rtl ? "right to left" : "left to right") + ").",
     "STEP 3 - Translate using that understanding, so a word gets the meaning that fits this page and the same column keeps a consistent form. Write natural, idiomatic " + t + " as a native speaker writes it - never word by word, never a literal calque. If the page is a grammar table of verb forms, translate each cell as the verb form it represents (base form, past simple, past participle), not as an adjective.",
     "If a line is an idiom, a proverb, slang or a figure of speech, translate what it means in " + t + ", not the words of it.",
@@ -1606,7 +1737,7 @@ function gemPrompt(from, to) {
 // مراجعة تانية: بنبعت الترجمات للنموذج (نص بس، من غير صورة) يصلّح الغلط قبل ما نعرضها
 function gemReview(rows, from, to) {
   const t = (NAMES[to] && NAMES[to][1]) || to;
-       const list = rows.map((r, i) => (i + 1) + ". " + r.text + " => " + r.tr).join("\n");
+  const list = rows.map((r, i) => (i + 1) + ". " + r.text + " => " + r.tr).join("\n");
   return [
     "You are checking a translation from " + ((NAMES[from] && NAMES[from][1]) || from) + " into " + t + ".",
     "Here are the lines of one page, in order, with the translation given for each:",
@@ -1822,7 +1953,9 @@ async function camera(file) {
     rows = lines(cam.blocks, from);
     if (!rows.length) { setSt(T.noText); return; }
     // سيب اللي أصلاً بلغة الترجمة، والأرقام، واللي مالوش معنى
-    rows.forEach(r => { r.skip = from === to || justNumbers(r.text) || inTargetScript(r.text, to); });
+    rows.forEach(r => {
+      r.skip = from === to || justNumbers(r.text) || inTargetScript(r.text, to) || isStatusBar(r, cam.src);
+    });
     work = rows.filter(r => !r.skip);
     if (work.length) {
       texts = await translateAll(work, from, to, token);
@@ -1910,7 +2043,7 @@ $("canvas").onclick = (ev) => {
 $("fullClose").onclick = () => { $("full").hidden = true; };
 $("full").onclick = e => { if (e.target.id === "full") $("full").hidden = true; };
 all("input[type=file]").forEach(i => i.onchange = () => { camera(i.files[0]); i.value = ""; });
-
+     
 fill();
 setUI(ui);
 route();
@@ -2279,7 +2412,7 @@ if ("serviceWorker" in navigator) {
         try {
           await makeMember(d, id, c);
           setClaim(null);
-               saveSession(id, c.name, c.phone, c.code, false);
+          saveSession(id, c.name, c.phone, c.code, false);
           showApp();
           return;
         } catch (e) {}
