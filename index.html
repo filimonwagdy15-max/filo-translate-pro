@@ -713,18 +713,18 @@ async function translate(text, from, to, signal, fast) {
         if (e && (e.code === 401 || e.code === 403)) gemDead = true;   // مرفوض: منحاولش تاني 
                  }
     }
-    // الترجمة النصية بتروح على السيرفر بتاعنا: مفيش ترجمة من غير عضوية مسجلة
-    const res = await fetch(GEM_URL + "/tr", {
-      method: "POST",
-      headers: {"content-type": "application/json", "x-filo-key": FILO_TOKEN, "Authorization": "Bearer " + await authToken()},
-      body: JSON.stringify({q: q, from: from, to: to}),
-      signal: stop.signal
-    });
-    if (!res.ok) throw new Error(res.status);
-    const data = await res.json();
-    const out = cleanOut(fixNames(text, keepDigits(text, data[0].map(p => p[0]).join(""), to)), to);
-    if (out) write(key, {t: out});
-    return {text: out};
+    const gurl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(q)}`;
+    let res = await fetch(gurl, {signal: stop.signal});
+    if (!res.ok) {                                   // جوجل بيرفض أحيانًا (429) — محاولة تانية بعد لحظة
+      await new Promise(r => setTimeout(r, 500));
+      res = await fetch(gurl, {signal: stop.signal});
+    }
+    if (res.ok) {
+      const data = await res.json();
+      const out = cleanOut(fixNames(text, keepDigits(text, data[0].map(p => p[0]).join(""), to)), to);
+      if (out) { write(key, {t: out}); return {text: out}; }
+    }
+    throw new Error("http " + res.status);
   } catch (e) {
     // لو النت قطع، بنرجّع آخر ترجمة محفوظة لنفس الكلام
     if (saved && saved.t) return {text: saved.t};
@@ -805,7 +805,7 @@ async function run() {
     if (mine !== job) return;
     result = r.text;
     show(result);
-  } catch (e) { if (mine === job) show(T.error); }
+  } catch (e) { if (mine === job) show(T.error + (e && e.message ? " (" + e.message + ")" : "")); }
 }
 $("go").onclick = run;
 $("input").oninput = reset;
